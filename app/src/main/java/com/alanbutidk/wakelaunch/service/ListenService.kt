@@ -18,6 +18,7 @@ import com.alanbutidk.wakelaunch.R
 import com.alanbutidk.wakelaunch.WakeApp
 import com.alanbutidk.wakelaunch.audio.WakeEngine
 import com.alanbutidk.wakelaunch.data.Binding
+import com.alanbutidk.wakelaunch.data.BuiltinActions
 import com.alanbutidk.wakelaunch.data.ModelStore
 import com.alanbutidk.wakelaunch.data.SettingsStore
 import kotlinx.coroutines.CoroutineScope
@@ -156,13 +157,17 @@ class ListenService : Service() {
 
     private fun fire(word: String, binding: Binding) {
         val fallback = binding.pkg.ifBlank { binding.action }
-        val label = runCatching {
-            packageManager.getApplicationLabel(packageManager.getApplicationInfo(binding.pkg, 0)).toString()
-        }.getOrDefault(fallback)
-        ListenState.last.value = "${ModelStore.title(word)} → $label"
+        val label = if (binding.builtin.isNotBlank()) {
+            BuiltinActions.title(binding.builtin)
+        } else {
+            runCatching {
+                packageManager.getApplicationLabel(packageManager.getApplicationInfo(binding.pkg, 0)).toString()
+            }.getOrDefault(fallback)
+        }
         getSystemService(Vibrator::class.java)
             ?.vibrate(VibrationEffect.createOneShot(60, VibrationEffect.DEFAULT_AMPLITUDE))
-        Launcher.open(this, binding, label)
+        val opened = Launcher.open(this, binding, label)
+        ListenState.last.value = "${ModelStore.title(word)} → $label" + if (opened) "" else " (nothing to launch)"
     }
 
     private companion object {

@@ -17,6 +17,8 @@ data class Binding(
     val pkg: String = "",
     val action: String = "",
     val data: String = "",
+    val cls: String = "",
+    val builtin: String = "",
 )
 
 data class WakeSettings(
@@ -33,8 +35,8 @@ class SettingsStore(context: Context) {
 
     suspend fun setApp(word: String, pkg: String) = update(word) { it.copy(pkg = pkg) }
 
-    suspend fun setIntent(word: String, action: String, data: String) =
-        update(word) { it.copy(action = action, data = data) }
+    suspend fun setIntent(word: String, action: String, data: String, cls: String, builtin: String) =
+        update(word) { it.copy(action = action, data = data, cls = cls, builtin = builtin) }
 
     suspend fun clear(word: String) = update(word) { null }
 
@@ -46,7 +48,7 @@ class SettingsStore(context: Context) {
         store.edit { prefs ->
             val map = readBindings(prefs[BINDINGS]).toMutableMap()
             val next = change(map[word] ?: Binding())
-            if (next == null || (next.pkg.isBlank() && next.action.isBlank())) {
+            if (next == null || (next.pkg.isBlank() && next.action.isBlank() && next.builtin.isBlank())) {
                 map.remove(word)
             } else {
                 map[word] = next
@@ -63,6 +65,8 @@ class SettingsStore(context: Context) {
                     pkg = value.optString("pkg"),
                     action = value.optString("action"),
                     data = value.optString("data"),
+                    cls = value.optString("cls"),
+                    builtin = value.optString("builtin"),
                 )
                 else -> Binding(pkg = value.toString())
             }
@@ -72,7 +76,15 @@ class SettingsStore(context: Context) {
     private fun writeBindings(bindings: Map<String, Binding>): String {
         val json = JSONObject()
         for ((word, b) in bindings) {
-            json.put(word, JSONObject().put("pkg", b.pkg).put("action", b.action).put("data", b.data))
+            json.put(
+                word,
+                JSONObject()
+                    .put("pkg", b.pkg)
+                    .put("action", b.action)
+                    .put("data", b.data)
+                    .put("cls", b.cls)
+                    .put("builtin", b.builtin),
+            )
         }
         return json.toString()
     }

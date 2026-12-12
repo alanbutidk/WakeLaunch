@@ -5,7 +5,8 @@ Say a wake word, open an app. Each wake word is bound to one installed app and a
 - Detection: [openWakeWord](https://github.com/dscripka/openWakeWord) pipeline (mel spectrogram, embedding, classifier) on ONNX Runtime, fully on device
 - UI: Jetpack Compose, Material 3, dynamic color (Material You), themed icon
 - Custom wake words: train an openWakeWord model, then either import the `.onnx` from the app or commit it to `custom_models/` to bundle it
-- Per wake word launch settings: target app, intent action and data URI
+- Per wake word launch settings: target app, intent action, data URI and optional activity class
+- Built-in actions: Gemini assistant, Gemini app and the system default assistant. Each tries a list of intents and uses the first one an installed app can handle, so it keeps working when an app changes. Gemini Live has no public intent; if you find its activity (`adb shell dumpsys package com.google.android.apps.bard`), set it in the Activity class field.
 
 ## Build
 

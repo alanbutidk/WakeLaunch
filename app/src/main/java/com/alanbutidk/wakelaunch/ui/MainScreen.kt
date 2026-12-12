@@ -26,12 +26,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.ListItem
@@ -65,6 +68,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.alanbutidk.wakelaunch.data.AppEntry
 import com.alanbutidk.wakelaunch.data.Apps
 import com.alanbutidk.wakelaunch.data.Binding
+import com.alanbutidk.wakelaunch.data.BuiltinActions
 import com.alanbutidk.wakelaunch.data.ModelStore
 import com.alanbutidk.wakelaunch.data.SettingsStore
 import com.alanbutidk.wakelaunch.data.WakeSettings
@@ -228,8 +232,8 @@ fun MainScreen() {
     editing?.let { id ->
         IntentDialog(
             initial = settings.bindings[id] ?: Binding(),
-            onSave = { action, data ->
-                scope.launch { store.setIntent(id, action, data) }
+            onSave = { action, data, cls, builtin ->
+                scope.launch { store.setIntent(id, action, data, cls, builtin) }
                 editing = null
             },
             onDismiss = { editing = null },
@@ -346,9 +350,10 @@ private fun WordRow(
             headlineContent = { Text(word.title) },
             supportingContent = {
                 val target = app?.label ?: binding?.pkg?.takeIf { it.isNotBlank() }
+                val builtin = binding?.builtin?.takeIf { it.isNotBlank() }?.let(BuiltinActions::title)
                 val action = binding?.action?.takeIf { it.isNotBlank() }
                 Text(
-                    listOfNotNull(target, action).joinToString("  ·  ").ifEmpty {
+                    listOfNotNull(target, builtin, action).joinToString("  ·  ").ifEmpty {
                         if (word.custom) "Custom model, no app set" else "No app set"
                     }
                 )
@@ -374,23 +379,45 @@ private fun WordRow(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun IntentDialog(initial: Binding, onSave: (String, String) -> Unit, onDismiss: () -> Unit) {
+private fun IntentDialog(
+    initial: Binding,
+    onSave: (String, String, String, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
     var action by remember { mutableStateOf(initial.action) }
     var data by remember { mutableStateOf(initial.data) }
+    var cls by remember { mutableStateOf(initial.cls) }
+    var builtin by remember { mutableStateOf(initial.builtin) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Launch intent") },
+        title = { Text("Launch action") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("Built-in action", style = MaterialTheme.typography.titleSmall)
+                BuiltinActions.all.forEach { item ->
+                    FilterChip(
+                        selected = builtin == item.id,
+                        onClick = { builtin = if (builtin == item.id) "" else item.id },
+                        label = { Text(item.title) },
+                    )
+                    Text(item.summary, style = MaterialTheme.typography.bodySmall)
+                }
+                Text("Custom intent", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Leave empty to open the app normally. The chosen app, if any, is set as the target package.",
+                    "Used when no built-in action is selected. Leave empty to open the app normally. " +
+                        "If the chosen app cannot handle the action, its launcher activity is opened instead.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 OutlinedTextField(
                     value = action,
                     onValueChange = { action = it },
                     singleLine = true,
+                    enabled = builtin.isBlank(),
                     label = { Text("Action") },
                     placeholder = { Text("android.intent.action.VIEW") },
                 )
@@ -398,12 +425,23 @@ private fun IntentDialog(initial: Binding, onSave: (String, String) -> Unit, onD
                     value = data,
                     onValueChange = { data = it },
                     singleLine = true,
+                    enabled = builtin.isBlank(),
                     label = { Text("Data URI") },
                     placeholder = { Text("https://example.com") },
                 )
+                OutlinedTextField(
+                    value = cls,
+                    onValueChange = { cls = it },
+                    singleLine = true,
+                    enabled = builtin.isBlank(),
+                    label = { Text("Activity class (optional)") },
+                    placeholder = { Text("com.example.app.SomeActivity") },
+                )
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(action.trim(), data.trim()) }) { Text("Save") } },
+        confirmButton = {
+            TextButton(onClick = { onSave(action.trim(), data.trim(), cls.trim(), builtin) }) { Text("Save") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

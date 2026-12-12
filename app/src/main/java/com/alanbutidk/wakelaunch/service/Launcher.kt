@@ -2,6 +2,7 @@ package com.alanbutidk.wakelaunch.service
 
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
@@ -9,36 +10,60 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.util.Log
 import android.view.View
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import com.alanbutidk.wakelaunch.R
 import com.alanbutidk.wakelaunch.WakeApp
 import com.alanbutidk.wakelaunch.data.Binding
+import com.alanbutidk.wakelaunch.data.BuiltinActions
 
 object Launcher {
+    private const val TAG = "WakeLaunch"
     private val main = Handler(Looper.getMainLooper())
 
     fun open(context: Context, binding: Binding, label: String): Boolean {
-        val intent = build(context, binding) ?: return false
+        val intent = build(context, binding)
+        if (intent == null) {
+            Log.w(TAG, "No activity can handle $binding")
+            return false
+        }
         if (Settings.canDrawOverlays(context)) {
             viaOverlay(context, intent)
         } else {
-            viaNotification(context, binding.pkg.ifBlank { binding.action }, label, intent)
+            viaNotification(context, binding.pkg.ifBlank { binding.action.ifBlank { binding.builtin } }, label, intent)
         }
         return true
     }
 
     private fun build(context: Context, binding: Binding): Intent? {
-        val intent = if (binding.action.isBlank()) {
-            context.packageManager.getLaunchIntentForPackage(binding.pkg)
+        val intent = if (binding.builtin.isNotBlank()) {
+            BuiltinActions.resolve(context, binding.builtin) ?: custom(context, binding)
         } else {
-            Intent(binding.action).apply {
-                if (binding.data.isNotBlank()) data = Uri.parse(binding.data)
-                if (binding.pkg.isNotBlank()) setPackage(binding.pkg)
-            }
+            custom(context, binding)
         }
         return intent?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    private fun custom(context: Context, b: Binding): Intent? {
+        val pm = context.packageManager
+        if (b.pkg.isNotBlank() && b.cls.isNotBlank()) {
+            return Intent(b.action.ifBlank { Intent.ACTION_MAIN }).apply {
+                component = ComponentName(b.pkg, b.cls)
+                if (b.data.isNotBlank()) data = Uri.parse(b.data)
+            }
+        }
+        if (b.action.isBlank()) {
+            return if (b.pkg.isBlank()) null else pm.getLaunchIntentForPackage(b.pkg)
+        }
+        val plain = Intent(b.action).apply { if (b.data.isNotBlank()) data = Uri.parse(b.data) }
+        if (b.pkg.isBlank()) return plain
+        val scoped = Intent(plain).setPackage(b.pkg)
+        if (BuiltinActions.canHandle(context, scoped)) return scoped
+        // Target app has no activity for this action: open the app itself instead of failing silently.
+        Log.w(TAG, "${b.pkg} cannot handle ${b.action}, falling back to its launcher activity")
+        return pm.getLaunchIntentForPackage(b.pkg) ?: scoped
     }
 
     private fun viaOverlay(context: Context, intent: Intent) {
@@ -53,7 +78,10 @@ object Launcher {
                 PixelFormat.TRANSLUCENT,
             )
             val added = runCatching { windows.addView(anchor, params) }.isSuccess
-            main.postDelayed({ runCatching { context.startActivity(intent) } }, 120)
+            main.postDelayed({
+                runCatching { context.startActivity(intent) }
+                    .onFailure { Log.w(TAG, "startActivity failed for $intent", it) }
+            }, 120)
             if (added) main.postDelayed({ runCatching { windows.removeView(anchor) } }, 2000)
         }
     }

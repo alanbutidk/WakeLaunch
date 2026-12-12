@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -62,6 +64,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.alanbutidk.wakelaunch.data.AppEntry
 import com.alanbutidk.wakelaunch.data.Apps
+import com.alanbutidk.wakelaunch.data.Binding
 import com.alanbutidk.wakelaunch.data.ModelStore
 import com.alanbutidk.wakelaunch.data.SettingsStore
 import com.alanbutidk.wakelaunch.data.WakeSettings
@@ -101,6 +104,7 @@ fun MainScreen() {
     var perms by remember { mutableStateOf(Perms.read(context)) }
     var words by remember { mutableStateOf(ModelStore.words(context)) }
     var picking by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<String?>(null) }
     val apps by produceState(emptyList<AppEntry>()) {
         value = withContext(Dispatchers.Default) { Apps.launchable(context) }
     }
@@ -190,13 +194,14 @@ fun MainScreen() {
             }
 
             items(words, key = { it.id }) { word ->
-                val pkg = settings.bindings[word.id]
+                val binding = settings.bindings[word.id]
                 WordRow(
                     word = word,
-                    pkg = pkg,
-                    app = apps.firstOrNull { it.pkg == pkg },
+                    binding = binding,
+                    app = apps.firstOrNull { it.pkg == binding?.pkg },
                     onClick = { picking = word.id },
-                    onClear = { scope.launch { store.bind(word.id, null) } },
+                    onIntent = { editing = word.id },
+                    onClear = { scope.launch { store.clear(word.id) } },
                 )
             }
 
@@ -213,10 +218,21 @@ fun MainScreen() {
         AppPicker(
             apps = apps,
             onPick = { pkg ->
-                scope.launch { store.bind(id, pkg) }
+                scope.launch { store.setApp(id, pkg) }
                 picking = null
             },
             onDismiss = { picking = null },
+        )
+    }
+
+    editing?.let { id ->
+        IntentDialog(
+            initial = settings.bindings[id] ?: Binding(),
+            onSave = { action, data ->
+                scope.launch { store.setIntent(id, action, data) }
+                editing = null
+            },
+            onDismiss = { editing = null },
         )
     }
 }
@@ -316,13 +332,26 @@ private fun ThresholdCard(value: Float, onChange: (Float) -> Unit) {
 }
 
 @Composable
-private fun WordRow(word: Word, pkg: String?, app: AppEntry?, onClick: () -> Unit, onClear: () -> Unit) {
+private fun WordRow(
+    word: Word,
+    binding: Binding?,
+    app: AppEntry?,
+    onClick: () -> Unit,
+    onIntent: () -> Unit,
+    onClear: () -> Unit,
+) {
     OutlinedCard(onClick = onClick) {
         ListItem(
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             headlineContent = { Text(word.title) },
             supportingContent = {
-                Text(app?.label ?: pkg ?: if (word.custom) "Custom model, no app set" else "No app set")
+                val target = app?.label ?: binding?.pkg?.takeIf { it.isNotBlank() }
+                val action = binding?.action?.takeIf { it.isNotBlank() }
+                Text(
+                    listOfNotNull(target, action).joinToString("  ·  ").ifEmpty {
+                        if (word.custom) "Custom model, no app set" else "No app set"
+                    }
+                )
             },
             leadingContent = {
                 if (app != null) {
@@ -336,10 +365,47 @@ private fun WordRow(word: Word, pkg: String?, app: AppEntry?, onClick: () -> Uni
                 }
             },
             trailingContent = {
-                if (pkg != null) TextButton(onClick = onClear) { Text("Clear") }
+                Row {
+                    TextButton(onClick = onIntent) { Text("Intent") }
+                    if (binding != null) TextButton(onClick = onClear) { Text("Clear") }
+                }
             },
         )
     }
+}
+
+@Composable
+private fun IntentDialog(initial: Binding, onSave: (String, String) -> Unit, onDismiss: () -> Unit) {
+    var action by remember { mutableStateOf(initial.action) }
+    var data by remember { mutableStateOf(initial.data) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Launch intent") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "Leave empty to open the app normally. The chosen app, if any, is set as the target package.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                OutlinedTextField(
+                    value = action,
+                    onValueChange = { action = it },
+                    singleLine = true,
+                    label = { Text("Action") },
+                    placeholder = { Text("android.intent.action.VIEW") },
+                )
+                OutlinedTextField(
+                    value = data,
+                    onValueChange = { data = it },
+                    singleLine = true,
+                    label = { Text("Data URI") },
+                    placeholder = { Text("https://example.com") },
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(action.trim(), data.trim()) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

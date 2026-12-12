@@ -17,6 +17,7 @@ import com.alanbutidk.wakelaunch.MainActivity
 import com.alanbutidk.wakelaunch.R
 import com.alanbutidk.wakelaunch.WakeApp
 import com.alanbutidk.wakelaunch.audio.WakeEngine
+import com.alanbutidk.wakelaunch.data.Binding
 import com.alanbutidk.wakelaunch.data.ModelStore
 import com.alanbutidk.wakelaunch.data.SettingsStore
 import kotlinx.coroutines.CoroutineScope
@@ -153,14 +154,15 @@ class ListenService : Service() {
         }
     }
 
-    private fun fire(word: String, pkg: String) {
+    private fun fire(word: String, binding: Binding) {
+        val fallback = binding.pkg.ifBlank { binding.action }
         val label = runCatching {
-            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
-        }.getOrDefault(pkg)
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(binding.pkg, 0)).toString()
+        }.getOrDefault(fallback)
         ListenState.last.value = "${ModelStore.title(word)} → $label"
         getSystemService(Vibrator::class.java)
             ?.vibrate(VibrationEffect.createOneShot(60, VibrationEffect.DEFAULT_AMPLITUDE))
-        Launcher.open(this, pkg, label)
+        Launcher.open(this, binding, label)
     }
 
     private companion object {

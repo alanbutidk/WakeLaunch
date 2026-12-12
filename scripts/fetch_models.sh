@@ -14,4 +14,8 @@ for f in alexa_v0.1 hey_mycroft_v0.1 hey_jarvis_v0.1 hey_rhasspy_v0.1 timer_v0.1
   curl -fsSL --retry 3 -o "$dest/words/$f.onnx" "$base/$f.onnx"
 done
 
+if compgen -G "custom_models/*.onnx" > /dev/null; then
+  cp custom_models/*.onnx "$dest/words/"
+fi
+
 ls -l "$dest" "$dest/words"

@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -13,19 +14,31 @@ import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import com.alanbutidk.wakelaunch.R
 import com.alanbutidk.wakelaunch.WakeApp
+import com.alanbutidk.wakelaunch.data.Binding
 
 object Launcher {
     private val main = Handler(Looper.getMainLooper())
 
-    fun open(context: Context, pkg: String, label: String): Boolean {
-        val intent = context.packageManager.getLaunchIntentForPackage(pkg)
-            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) ?: return false
+    fun open(context: Context, binding: Binding, label: String): Boolean {
+        val intent = build(context, binding) ?: return false
         if (Settings.canDrawOverlays(context)) {
             viaOverlay(context, intent)
         } else {
-            viaNotification(context, pkg, label, intent)
+            viaNotification(context, binding.pkg.ifBlank { binding.action }, label, intent)
         }
         return true
+    }
+
+    private fun build(context: Context, binding: Binding): Intent? {
+        val intent = if (binding.action.isBlank()) {
+            context.packageManager.getLaunchIntentForPackage(binding.pkg)
+        } else {
+            Intent(binding.action).apply {
+                if (binding.data.isNotBlank()) data = Uri.parse(binding.data)
+                if (binding.pkg.isNotBlank()) setPackage(binding.pkg)
+            }
+        }
+        return intent?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
     private fun viaOverlay(context: Context, intent: Intent) {

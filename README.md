@@ -4,7 +4,8 @@ Say a wake word, open an app. Each wake word is bound to one installed app and a
 
 - Detection: [openWakeWord](https://github.com/dscripka/openWakeWord) pipeline (mel spectrogram, embedding, classifier) on ONNX Runtime, fully on device
 - UI: Jetpack Compose, Material 3, dynamic color (Material You), themed icon
-- Custom wake words: train an openWakeWord model, then import the `.onnx` from the app
+- Custom wake words: train an openWakeWord model, then either import the `.onnx` from the app or commit it to `custom_models/` to bundle it
+- Per wake word launch settings: target app, intent action and data URI
 
 ## Build
 

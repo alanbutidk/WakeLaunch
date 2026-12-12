@@ -1,7 +1,9 @@
 package com.alanbutidk.wakelaunch.data
 
 import android.content.Context
+import android.content.ComponentName
 import android.content.Intent
+import android.provider.Settings
 
 class BuiltinAction(
     val id: String,
@@ -16,6 +18,8 @@ class BuiltinAction(
 
 object BuiltinActions {
     const val GEMINI_PKG = "com.google.android.apps.bard"
+    // Gemini as system assistant is hosted by the Google app, not the Gemini app.
+    const val GOOGLE_PKG = "com.google.android.googlequicksearchbox"
 
     private const val VOICE_ASSIST = "android.intent.action.VOICE_ASSIST"
 
@@ -25,11 +29,12 @@ object BuiltinActions {
             title = "Gemini assistant",
             summary = "Opens Gemini's voice assistant overlay",
         ) {
+            // Always package-scoped: an unscoped ASSIST shows a "complete action using" chooser.
             listOf(
+                Intent(VOICE_ASSIST).setPackage(GOOGLE_PKG),
+                Intent(Intent.ACTION_ASSIST).setPackage(GOOGLE_PKG),
                 Intent(VOICE_ASSIST).setPackage(GEMINI_PKG),
                 Intent(Intent.ACTION_ASSIST).setPackage(GEMINI_PKG),
-                Intent(VOICE_ASSIST),
-                Intent(Intent.ACTION_ASSIST),
             )
         },
         BuiltinAction(
@@ -43,14 +48,23 @@ object BuiltinActions {
             id = "default_assistant",
             title = "Default assistant",
             summary = "Whatever is set as the system digital assistant",
-        ) {
-            listOf(
-                Intent(Intent.ACTION_ASSIST),
-                Intent(VOICE_ASSIST),
-                Intent(Intent.ACTION_VOICE_COMMAND),
-            )
+        ) { ctx ->
+            val pkg = defaultAssistantPackage(ctx)
+            if (pkg != null) {
+                listOf(
+                    Intent(VOICE_ASSIST).setPackage(pkg),
+                    Intent(Intent.ACTION_ASSIST).setPackage(pkg),
+                )
+            } else {
+                listOf(Intent(Intent.ACTION_ASSIST), Intent(VOICE_ASSIST))
+            }
         },
     )
+
+    private fun defaultAssistantPackage(context: Context): String? = runCatching {
+        Settings.Secure.getString(context.contentResolver, "assistant")
+            ?.let(ComponentName::unflattenFromString)?.packageName
+    }.getOrNull()
 
     fun find(id: String): BuiltinAction? = all.firstOrNull { it.id == id }
 

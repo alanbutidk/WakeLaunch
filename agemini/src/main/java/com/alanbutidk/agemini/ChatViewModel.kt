@@ -45,11 +45,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val cfg = prefs.config.first()
                 val cred = credentials?.invoke() ?: error("No credentials available")
-                val turns = history.map { GeminiApi.Turn(if (it.fromUser) "user" else "model", it.text) }
-                GeminiApi.streamChat(cred, cfg.chatModel, cfg.system, turns).collect { delta ->
-                    ui.update { s ->
-                        val last = s.messages.last()
-                        s.copy(messages = s.messages.dropLast(1) + last.copy(text = last.text + delta))
+                val turns = history.map { GeminiApi.Turn.text(if (it.fromUser) "user" else "model", it.text) }
+                GeminiApi.streamChat(cred, cfg.chatModel, cfg.system, turns).collect { event ->
+                    // No tools are passed yet, so only the visible text matters here.
+                    if (event is GeminiApi.ChatEvent.Delta) {
+                        ui.update { s ->
+                            val last = s.messages.last()
+                            s.copy(messages = s.messages.dropLast(1) + last.copy(text = last.text + event.text))
+                        }
                     }
                 }
                 ui.update { it.copy(busy = false) }

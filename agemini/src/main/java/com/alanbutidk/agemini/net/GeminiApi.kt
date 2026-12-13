@@ -26,7 +26,20 @@ object GeminiApi {
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
-    data class Turn(val role: String, val text: String)
+    /** One conversation turn; [parts] are raw Gemini part objects (text, inlineData, functionCall, ...). */
+    class Turn(val role: String, val parts: List<JSONObject>) {
+        companion object {
+            fun text(role: String, text: String) = Turn(role, listOf(JSONObject().put("text", text)))
+        }
+    }
+
+    sealed interface ChatEvent {
+        /** Visible text to append to the reply. */
+        data class Delta(val text: String) : ChatEvent
+
+        /** A raw model part (kept verbatim, including thought signatures) for the history. */
+        data class Part(val raw: JSONObject) : ChatEvent
+    }
 
     private fun Request.Builder.auth(cred: Credential) = apply {
         cred.apiKey?.let { header("x-goog-api-key", it) }
@@ -42,16 +55,14 @@ object GeminiApi {
         model: String,
         system: String,
         turns: List<Turn>,
-    ): Flow<String> = flow {
+        tools: JSONArray? = null,
+    ): Flow<ChatEvent> = flow {
         val contents = JSONArray()
         turns.forEach { t ->
-            contents.put(
-                JSONObject()
-                    .put("role", t.role)
-                    .put("parts", JSONArray().put(JSONObject().put("text", t.text))),
-            )
+            contents.put(JSONObject().put("role", t.role).put("parts", JSONArray(t.parts)))
         }
         val body = JSONObject().put("contents", contents)
+        if (tools != null) body.put("tools", tools)
         if (system.isNotBlank()) {
             body.put(
                 "systemInstruction",
@@ -78,7 +89,10 @@ object GeminiApi {
                     val part = parts.optJSONObject(i) ?: continue
                     if (part.optBoolean("thought")) continue
                     val text = part.optString("text")
-                    if (text.isNotEmpty()) emit(text)
+                    if (text.isNotEmpty()) emit(ChatEvent.Delta(text))
+                    // Keep text and function calls verbatim: Gemini 3 needs the thought
+                    // signatures echoed back with the function call.
+                    if (text.isNotEmpty() || part.has("functionCall")) emit(ChatEvent.Part(part))
                 }
             }
         }

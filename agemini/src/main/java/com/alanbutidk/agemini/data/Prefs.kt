@@ -1,6 +1,7 @@
 package com.alanbutidk.agemini.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -19,6 +20,8 @@ data class Config(
     val liveModel: String = DEFAULT_LIVE_MODEL,
     val voice: String = "Puck",
     val system: String = "",
+    /** Lets the model read the screen, take screenshots and open apps. */
+    val agentTools: Boolean = true,
 )
 
 private val Context.store by preferencesDataStore("agemini")
@@ -30,6 +33,7 @@ class Prefs(private val context: Context) {
     private val liveKey = stringPreferencesKey("live_model")
     private val voiceKey = stringPreferencesKey("voice")
     private val systemKey = stringPreferencesKey("system")
+    private val agentKey = booleanPreferencesKey("agent_tools")
 
     val config: Flow<Config> = context.store.data.map { p ->
         Config(
@@ -39,6 +43,7 @@ class Prefs(private val context: Context) {
             liveModel = p[liveKey]?.ifBlank { null } ?: DEFAULT_LIVE_MODEL,
             voice = p[voiceKey]?.ifBlank { null } ?: "Puck",
             system = p[systemKey].orEmpty(),
+            agentTools = p[agentKey] ?: true,
         )
     }
 
@@ -50,6 +55,7 @@ class Prefs(private val context: Context) {
             it[liveKey] = c.liveModel
             it[voiceKey] = c.voice
             it[systemKey] = c.system
+            it[agentKey] = c.agentTools
         }
     }
 }

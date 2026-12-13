@@ -3,6 +3,8 @@ package com.alanbutidk.agemini
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.alanbutidk.agemini.agent.AgentTools
+import com.alanbutidk.agemini.agent.Media
 import com.alanbutidk.agemini.auth.TokenCache
 import com.alanbutidk.agemini.data.Config
 import com.alanbutidk.agemini.data.Prefs
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
     data class Msg(val fromUser: Boolean, val text: String)
@@ -45,16 +48,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val cfg = prefs.config.first()
                 val cred = credentials?.invoke() ?: error("No credentials available")
-                val turns = history.map { GeminiApi.Turn.text(if (it.fromUser) "user" else "model", it.text) }
-                GeminiApi.streamChat(cred, cfg.chatModel, cfg.system, turns).collect { event ->
-                    // No tools are passed yet, so only the visible text matters here.
-                    if (event is GeminiApi.ChatEvent.Delta) {
-                        ui.update { s ->
-                            val last = s.messages.last()
-                            s.copy(messages = s.messages.dropLast(1) + last.copy(text = last.text + event.text))
-                        }
-                    }
-                }
+                runChat(cred, cfg, history)
                 ui.update { it.copy(busy = false) }
             } catch (c: CancellationException) {
                 ui.update { it.copy(busy = false) }
@@ -70,6 +64,52 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Streams the reply, running any tools the model asks for until it answers. */
+    private suspend fun runChat(cred: Credential, cfg: Config, history: List<Msg>) {
+        val tools = if (cfg.agentTools) AgentTools.declarations(live = false) else null
+        val system = AgentTools.systemPrompt(cfg.system, cfg.agentTools, live = false)
+        val turns = history.filter { it.text.isNotEmpty() }
+            .map { GeminiApi.Turn.text(if (it.fromUser) "user" else "model", it.text) }
+            .toMutableList()
+        repeat(MAX_TOOL_ROUNDS) {
+            val parts = mutableListOf<JSONObject>()
+            var needBreak = ui.value.messages.last().text.isNotEmpty()
+            GeminiApi.streamChat(cred, cfg.chatModel, system, turns, tools).collect { event ->
+                when (event) {
+                    is GeminiApi.ChatEvent.Delta -> {
+                        append(if (needBreak) "\n\n" + event.text else event.text)
+                        needBreak = false
+                    }
+                    is GeminiApi.ChatEvent.Part -> parts.add(event.raw)
+                }
+            }
+            val calls = parts.mapNotNull { it.optJSONObject("functionCall") }
+            if (calls.isEmpty()) {
+                if (ui.value.messages.last().text.isEmpty()) append("Done.")
+                return
+            }
+            turns.add(GeminiApi.Turn("model", parts))
+            val results = mutableListOf<JSONObject>()
+            val images = mutableListOf<JSONObject>()
+            for (call in calls) {
+                val name = call.optString("name")
+                val args = call.optJSONObject("args") ?: JSONObject()
+                val out = AgentTools.execute(getApplication<Application>(), name, args, live = false)
+                val response = JSONObject().put("name", name).put("response", out.response)
+                if (call.has("id")) response.put("id", call.getString("id"))
+                results.add(JSONObject().put("functionResponse", response))
+                out.image?.let { images.add(Media.inlinePart("image/jpeg", it)) }
+            }
+            turns.add(GeminiApi.Turn("user", results + images))
+        }
+        error("Stopped after too many tool calls")
+    }
+
+    private fun append(chunk: String) = ui.update { s ->
+        val last = s.messages.last()
+        s.copy(messages = s.messages.dropLast(1) + last.copy(text = last.text + chunk))
+    }
+
     fun stop() {
         job?.cancel()
     }
@@ -83,5 +123,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveConfig(c: Config) {
         viewModelScope.launch { prefs.save(c) }
+    }
+
+    private companion object {
+        const val MAX_TOOL_ROUNDS = 8
     }
 }

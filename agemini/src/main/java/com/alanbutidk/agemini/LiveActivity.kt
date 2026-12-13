@@ -2,6 +2,7 @@ package com.alanbutidk.agemini
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -19,8 +20,8 @@ class LiveActivity : ComponentActivity() {
     private val vm: LiveViewModel by viewModels()
     private val auth = AuthHelper(this)
 
-    private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) vm.start() else vm.fail("Microphone permission denied")
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (hasPermission(Manifest.permission.RECORD_AUDIO)) vm.start() else vm.fail("Microphone permission denied")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -28,6 +29,7 @@ class LiveActivity : ComponentActivity() {
         enableEdgeToEdge()
         val source = CredentialSource(Prefs(applicationContext), auth)
         vm.credentials = { source.get() }
+        vm.onEnded = { finish() }
         setContent {
             AGeminiTheme {
                 LiveScreen(vm, onEnd = { finish() }, onRetry = ::begin)
@@ -37,23 +39,31 @@ class LiveActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        vm.returned()
         begin()
     }
 
     override fun onStop() {
-        // Don't hold the mic in the background.
-        vm.stop()
+        // Don't hold the mic in the background, unless the agent just opened an app for the user.
+        if (!vm.keepAlive || isFinishing) vm.stop()
         super.onStop()
     }
 
     override fun onDestroy() {
         vm.credentials = null
+        vm.onEnded = null
         super.onDestroy()
     }
 
+    private fun hasPermission(name: String) =
+        ContextCompat.checkSelfPermission(this, name) == PackageManager.PERMISSION_GRANTED
+
     private fun begin() {
-        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        if (granted) vm.start() else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        val wanted = buildList {
+            add(Manifest.permission.RECORD_AUDIO)
+            // For the Stop notification shown while you are in another app.
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+        }.filterNot(::hasPermission)
+        if (wanted.isEmpty()) vm.start() else permissions.launch(wanted.toTypedArray())
     }
 }

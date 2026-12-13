@@ -10,12 +10,14 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.os.SystemClock
 import android.util.Base64
+import com.alanbutidk.agemini.agent.AgentTools
 import com.alanbutidk.agemini.net.Credential
 import com.alanbutidk.agemini.net.GeminiApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.Request
@@ -35,6 +37,8 @@ class LiveSession(
     private val system: String,
     private val scope: CoroutineScope,
     private val listener: Listener,
+    private val tools: JSONArray?,
+    private val runTool: suspend (String, JSONObject) -> AgentTools.Output,
 ) {
     enum class State { CONNECTING, LISTENING, SPEAKING, CLOSED }
 
@@ -42,6 +46,7 @@ class LiveSession(
         fun onState(state: State)
         fun onTranscript(fromUser: Boolean, text: String)
         fun onError(message: String)
+        fun onEndRequested()
     }
 
     @Volatile var muted = false
@@ -68,6 +73,7 @@ class LiveSession(
     private var track: AudioTrack? = null
     private var micJob: Job? = null
     private var playJob: Job? = null
+    private var toolJob: Job? = null
     private val playback = Channel<ByteArray>(Channel.UNLIMITED)
 
     /** Chunks received but not yet fully written to the AudioTrack (queued or mid-write). */
@@ -103,6 +109,7 @@ class LiveSession(
             .put("generationConfig", generation)
             .put("inputAudioTranscription", JSONObject())
             .put("outputAudioTranscription", JSONObject())
+        if (tools != null) setup.put("tools", tools)
         if (system.isNotBlank()) {
             setup.put(
                 "systemInstruction",
@@ -139,6 +146,14 @@ class LiveSession(
             listener.onState(State.LISTENING)
             return
         }
+        json.optJSONObject("toolCall")?.optJSONArray("functionCalls")?.let {
+            handleTools(it)
+            return
+        }
+        if (json.has("toolCallCancellation")) {
+            toolJob?.cancel()
+            return
+        }
         val content = json.optJSONObject("serverContent") ?: return
         if (content.optBoolean("interrupted")) flushPlayback()
         content.optJSONObject("inputTranscription")?.optString("text")
@@ -166,6 +181,34 @@ class LiveSession(
             // stay in SPEAKING until it drains (see checkDrained()).
             turnDone = true
             if (!speaking) listener.onState(State.LISTENING)
+        }
+    }
+
+    private fun handleTools(calls: JSONArray) {
+        toolJob = scope.launch(Dispatchers.Default) {
+            val responses = JSONArray()
+            var end = false
+            for (i in 0 until calls.length()) {
+                val call = calls.optJSONObject(i) ?: continue
+                val name = call.optString("name")
+                val out = runTool(name, call.optJSONObject("args") ?: JSONObject())
+                out.image?.let {
+                    val image = JSONObject().put("data", Base64.encodeToString(it, Base64.NO_WRAP)).put("mimeType", "image/jpeg")
+                    ws?.send(JSONObject().put("realtimeInput", JSONObject().put("video", image)).toString())
+                }
+                responses.put(JSONObject().put("id", call.optString("id")).put("name", name).put("response", out.response))
+                if (out.endSession) end = true
+            }
+            ws?.send(JSONObject().put("toolResponse", JSONObject().put("functionResponses", responses)).toString())
+            if (end) {
+                // Let the goodbye finish playing before hanging up.
+                scope.launch {
+                    delay(1000)
+                    while (speaking && !closed) delay(100)
+                    finish(null)
+                    listener.onEndRequested()
+                }
+            }
         }
     }
 
@@ -282,6 +325,7 @@ class LiveSession(
         closed = true
         micJob?.cancel()
         playJob?.cancel()
+        toolJob?.cancel()
         playback.close()
         runCatching { aec?.release() }
         runCatching { ns?.release() }

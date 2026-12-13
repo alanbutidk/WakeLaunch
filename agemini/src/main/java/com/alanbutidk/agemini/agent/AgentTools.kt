@@ -17,13 +17,35 @@ object AgentTools {
         val endSession: Boolean = false,
     )
 
-    const val SYSTEM_HINT =
-        "You are running on the user's Android phone and have tools: read_screen (text of the app " +
-            "currently on screen), take_screenshot (an image of the screen), and open_app. " +
-            "Use them when the user asks what is on their screen, asks for help with something they " +
-            "are looking at, or asks you to open an app. Do not call them otherwise. After open_app, " +
-            "call read_screen if you need to see what loaded. If a tool says screen access is off, " +
-            "tell the user to enable AGemini in Settings > Accessibility."
+    private const val BASE_PROMPT =
+        "You are AGemini, an assistant running on the user's Android phone, opened on its own or " +
+            "from the WakeLaunch launcher. You can chat in text and talk in voice Live sessions. " +
+            "Be concise and say plainly when you cannot do something."
+
+    private const val TOOLS_PROMPT =
+        "You have these tools: read_screen (text and controls of the app on screen), " +
+            "take_screenshot (an image of the screen, Android 11 or newer) and open_app (opens an " +
+            "installed app by name). Use them only when the user asks about their screen or asks " +
+            "you to open an app. You cannot tap, type, scroll, send messages, set alarms or change " +
+            "settings. If asked what you can do, explain this. If a tool says screen access is " +
+            "off, tell the user to enable AGemini in Settings > Accessibility."
+
+    private const val CHAT_PROMPT =
+        "This is the text chat, which covers the screen. To look at another app, open it first, " +
+            "or suggest a Live session, which floats over the screen."
+
+    private const val LIVE_PROMPT =
+        "This is a voice Live session, so keep replies short and natural. When the user says " +
+            "they are done, say goodbye and then call end_session."
+
+    /** The built-in prompt, followed by the user's own instructions from Settings. */
+    fun systemPrompt(user: String, tools: Boolean, live: Boolean): String = listOfNotNull(
+        BASE_PROMPT,
+        TOOLS_PROMPT.takeIf { tools },
+        CHAT_PROMPT.takeIf { tools && !live },
+        LIVE_PROMPT.takeIf { tools && live },
+        user.takeIf { it.isNotBlank() }?.let { "The user's own instructions:\n$it" },
+    ).joinToString("\n\n")
 
     private const val NOT_ENABLED =
         "Screen access is off. Tell the user to turn on AGemini under Settings > Accessibility " +

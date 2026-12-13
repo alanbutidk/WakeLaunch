@@ -1,3 +1,11 @@
 <resources>
     <style name="Theme.AGemini" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <!-- Transparent window: the Live card floats over whatever app is underneath. -->
+    <style name="Theme.AGemini.Overlay" parent="Theme.AGemini">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
 </resources>

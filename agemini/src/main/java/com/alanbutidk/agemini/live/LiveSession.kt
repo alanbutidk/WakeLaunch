@@ -1,0 +1,233 @@
+package com.alanbutidk.agemini.live
+
+import android.annotation.SuppressLint
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.AudioTrack
+import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.util.Base64
+import com.alanbutidk.agemini.net.Credential
+import com.alanbutidk.agemini.net.GeminiApi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** One Gemini Live API session: mic (16 kHz PCM) up, model audio (24 kHz PCM) down. */
+class LiveSession(
+    private val cred: Credential,
+    private val model: String,
+    private val voice: String,
+    private val system: String,
+    private val scope: CoroutineScope,
+    private val listener: Listener,
+) {
+    enum class State { CONNECTING, LISTENING, SPEAKING, CLOSED }
+
+    interface Listener {
+        fun onState(state: State)
+        fun onTranscript(fromUser: Boolean, text: String)
+        fun onError(message: String)
+    }
+
+    @Volatile var muted = false
+
+    @Volatile private var closed = false
+    @Volatile private var speaking = false
+    private var ws: WebSocket? = null
+    private var record: AudioRecord? = null
+    private var track: AudioTrack? = null
+    private var micJob: Job? = null
+    private var playJob: Job? = null
+    private val playback = Channel<ByteArray>(Channel.UNLIMITED)
+
+    fun start() {
+        listener.onState(State.CONNECTING)
+        val keyParam = cred.apiKey?.let { "?key=$it" }.orEmpty()
+        val request = Request.Builder()
+            .url(
+                "wss://${GeminiApi.HOST}/ws/google.ai.generativelanguage.v1beta." +
+                    "GenerativeService.BidiGenerateContent$keyParam",
+            )
+            .apply { cred.bearer?.let { header("Authorization", "Bearer $it") } }
+            .build()
+        ws = GeminiApi.http.newWebSocket(request, socketListener)
+    }
+
+    fun stop() = finish(null)
+
+    private fun setupJson(): String {
+        val generation = JSONObject()
+            .put("responseModalities", JSONArray().put("AUDIO"))
+            .put(
+                "speechConfig",
+                JSONObject().put(
+                    "voiceConfig",
+                    JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice)),
+                ),
+            )
+        val setup = JSONObject()
+            .put("model", "models/${model.removePrefix("models/")}")
+            .put("generationConfig", generation)
+            .put("inputAudioTranscription", JSONObject())
+            .put("outputAudioTranscription", JSONObject())
+        if (system.isNotBlank()) {
+            setup.put(
+                "systemInstruction",
+                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))),
+            )
+        }
+        return JSONObject().put("setup", setup).toString()
+    }
+
+    private val socketListener = object : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            webSocket.send(setupJson())
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) = handle(text)
+
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) = handle(bytes.utf8())
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            webSocket.close(1000, null)
+            finish(if (code == 1000) null else "Closed ($code) $reason".trim())
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            val http = response?.let { "HTTP ${it.code}: " }.orEmpty()
+            finish(http + (t.message ?: "Connection failed"))
+        }
+    }
+
+    private fun handle(text: String) {
+        val json = runCatching { JSONObject(text) }.getOrNull() ?: return
+        if (json.has("setupComplete")) {
+            startAudio()
+            listener.onState(State.LISTENING)
+            return
+        }
+        val content = json.optJSONObject("serverContent") ?: return
+        if (content.optBoolean("interrupted")) flushPlayback()
+        content.optJSONObject("inputTranscription")?.optString("text")
+            ?.takeIf { it.isNotEmpty() }?.let { listener.onTranscript(true, it) }
+        content.optJSONObject("outputTranscription")?.optString("text")
+            ?.takeIf { it.isNotEmpty() }?.let { listener.onTranscript(false, it) }
+        val parts = content.optJSONObject("modelTurn")?.optJSONArray("parts")
+        if (parts != null) {
+            for (i in 0 until parts.length()) {
+                val data = parts.optJSONObject(i)?.optJSONObject("inlineData")?.optString("data").orEmpty()
+                if (data.isEmpty()) continue
+                playback.trySend(Base64.decode(data, Base64.DEFAULT))
+                if (!speaking) {
+                    speaking = true
+                    listener.onState(State.SPEAKING)
+                }
+            }
+        }
+        if (content.optBoolean("turnComplete") || content.optBoolean("interrupted")) {
+            speaking = false
+            listener.onState(State.LISTENING)
+        }
+    }
+
+    private fun flushPlayback() {
+        while (playback.tryReceive().isSuccess) { /* drop queued audio */ }
+        track?.let {
+            runCatching {
+                it.pause()
+                it.flush()
+                it.play()
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startAudio() {
+        if (closed || record != null) return
+        val inRate = 16000
+        val inMin = AudioRecord.getMinBufferSize(inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val rec = AudioRecord(
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            inRate,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            maxOf(inMin, 6400),
+        )
+        if (rec.state != AudioRecord.STATE_INITIALIZED) {
+            rec.release()
+            finish("Microphone unavailable")
+            return
+        }
+        if (AcousticEchoCanceler.isAvailable()) {
+            runCatching { AcousticEchoCanceler.create(rec.audioSessionId)?.enabled = true }
+        }
+        record = rec
+
+        val outRate = 24000
+        val outMin = AudioTrack.getMinBufferSize(outRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val out = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build(),
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(outRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build(),
+            )
+            .setBufferSizeInBytes(maxOf(outMin, 48000))
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+        out.play()
+        track = out
+
+        rec.startRecording()
+        micJob = scope.launch(Dispatchers.IO) {
+            val buf = ByteArray(3200)
+            while (isActive && !closed) {
+                val n = rec.read(buf, 0, buf.size)
+                if (n < 0) break
+                if (n == 0 || muted) continue
+                val b64 = Base64.encodeToString(buf, 0, n, Base64.NO_WRAP)
+                ws?.send("""{"realtimeInput":{"audio":{"data":"$b64","mimeType":"audio/pcm;rate=16000"}}}""")
+            }
+        }
+        playJob = scope.launch(Dispatchers.IO) {
+            for (chunk in playback) {
+                if (closed) break
+                out.write(chunk, 0, chunk.size)
+            }
+        }
+    }
+
+    private fun finish(error: String?) {
+        if (closed) return
+        closed = true
+        micJob?.cancel()
+        playJob?.cancel()
+        playback.close()
+        runCatching { record?.stop() }
+        runCatching { record?.release() }
+        runCatching { track?.stop() }
+        runCatching { track?.release() }
+        ws?.close(1000, null)
+        if (error != null) listener.onError(error)
+        listener.onState(State.CLOSED)
+    }
+}

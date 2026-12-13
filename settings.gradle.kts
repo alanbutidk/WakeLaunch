@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "WakeLaunch"
 include(":app")
+include(":agemini")

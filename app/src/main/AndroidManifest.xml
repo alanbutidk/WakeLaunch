@@ -11,6 +11,7 @@
 
     <queries>
         <package android:name="com.google.android.apps.bard" />
+        <package android:name="com.alanbutidk.agemini" />
         <package android:name="com.google.android.googlequicksearchbox" />
         <intent>
             <action android:name="android.intent.action.ASSIST" />

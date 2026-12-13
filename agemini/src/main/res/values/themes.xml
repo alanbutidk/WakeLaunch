@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.AGemini" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

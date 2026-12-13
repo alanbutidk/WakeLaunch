@@ -20,6 +20,7 @@ object BuiltinActions {
     const val GEMINI_PKG = "com.google.android.apps.bard"
     // Gemini as system assistant is hosted by the Google app, not the Gemini app.
     const val GOOGLE_PKG = "com.google.android.googlequicksearchbox"
+    const val AGEMINI_PKG = "com.alanbutidk.agemini"
 
     private const val VOICE_ASSIST = "android.intent.action.VOICE_ASSIST"
 
@@ -48,6 +49,26 @@ object BuiltinActions {
                     ComponentName(GEMINI_PKG, "$GEMINI_PKG.shellapp.VisualInterpreterShortcutActivity")
                 ),
                 ctx.packageManager.getLaunchIntentForPackage(GEMINI_PKG),
+            )
+        },
+        BuiltinAction(
+            id = "agemini_live",
+            title = "AGemini Live",
+            summary = "Opens AGemini and starts a voice session (needs AGemini installed)",
+        ) { ctx ->
+            listOfNotNull(
+                Intent("$AGEMINI_PKG.action.LIVE").setPackage(AGEMINI_PKG),
+                ctx.packageManager.getLaunchIntentForPackage(AGEMINI_PKG),
+            )
+        },
+        BuiltinAction(
+            id = "agemini_chat",
+            title = "AGemini chat",
+            summary = "Opens the AGemini chat (needs AGemini installed)",
+        ) { ctx ->
+            listOfNotNull(
+                Intent("$AGEMINI_PKG.action.CHAT").setPackage(AGEMINI_PKG),
+                ctx.packageManager.getLaunchIntentForPackage(AGEMINI_PKG),
             )
         },
         BuiltinAction(

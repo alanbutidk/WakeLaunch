@@ -7,6 +7,8 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
+import android.os.SystemClock
 import android.util.Base64
 import com.alanbutidk.agemini.net.Credential
 import com.alanbutidk.agemini.net.GeminiApi
@@ -21,6 +23,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -44,13 +47,31 @@ class LiveSession(
     @Volatile var muted = false
 
     @Volatile private var closed = false
+    /** True from the first model audio chunk until that audio has actually finished playing. */
     @Volatile private var speaking = false
+
+    /** The server finished sending the current turn (audio may still be queued locally). */
+    @Volatile private var turnDone = false
+
+    /** Frames handed to the AudioTrack since the last flush. */
+    @Volatile private var framesWritten = 0L
+
+    /** Uptime (ms) at which the last chunk finished being written to the AudioTrack. */
+    @Volatile private var lastWriteAt = 0L
+
+    /** Mic stays gated until this uptime (ms), so the tail of the speaker output isn't sent. */
+    @Volatile private var micHoldUntil = 0L
+    private var aec: AcousticEchoCanceler? = null
+    private var ns: NoiseSuppressor? = null
     private var ws: WebSocket? = null
     private var record: AudioRecord? = null
     private var track: AudioTrack? = null
     private var micJob: Job? = null
     private var playJob: Job? = null
     private val playback = Channel<ByteArray>(Channel.UNLIMITED)
+
+    /** Chunks received but not yet fully written to the AudioTrack (queued or mid-write). */
+    private val pending = AtomicInteger(0)
 
     fun start() {
         listener.onState(State.CONNECTING)
@@ -129,21 +150,50 @@ class LiveSession(
             for (i in 0 until parts.length()) {
                 val data = parts.optJSONObject(i)?.optJSONObject("inlineData")?.optString("data").orEmpty()
                 if (data.isEmpty()) continue
+                pending.incrementAndGet()
                 playback.trySend(Base64.decode(data, Base64.DEFAULT))
+                turnDone = false
                 if (!speaking) {
                     speaking = true
                     listener.onState(State.SPEAKING)
                 }
             }
         }
-        if (content.optBoolean("turnComplete") || content.optBoolean("interrupted")) {
-            speaking = false
-            listener.onState(State.LISTENING)
+        if (content.optBoolean("interrupted")) {
+            endSpeaking()
+        } else if (content.optBoolean("turnComplete")) {
+            // The server is done sending, but queued audio is still playing:
+            // stay in SPEAKING until it drains (see checkDrained()).
+            turnDone = true
+            if (!speaking) listener.onState(State.LISTENING)
         }
     }
 
+    private fun endSpeaking() {
+        if (!speaking) return
+        speaking = false
+        turnDone = false
+        micHoldUntil = SystemClock.uptimeMillis() + MIC_TAIL_MS
+        listener.onState(State.LISTENING)
+    }
+
+    private fun playedFrames(): Long =
+        (track?.playbackHeadPosition ?: 0).toLong() and 0xFFFFFFFFL
+
+    /** Called from the mic loop: ends SPEAKING once all received audio has really played. */
+    private fun checkDrained() {
+        if (!speaking || !turnDone) return
+        if (pending.get() > 0) return
+        val now = SystemClock.uptimeMillis()
+        val played = playedFrames() >= framesWritten
+        // Fallback: the AudioTrack buffer is at most ~1 s, so this long after the last
+        // write nothing can still be playing even if the head position is unreliable.
+        val timedOut = now - lastWriteAt > DRAIN_TIMEOUT_MS
+        if (played || timedOut) endSpeaking()
+    }
+
     private fun flushPlayback() {
-        while (playback.tryReceive().isSuccess) { /* drop queued audio */ }
+        while (playback.tryReceive().isSuccess) pending.decrementAndGet() // drop queued audio
         track?.let {
             runCatching {
                 it.pause()
@@ -151,6 +201,7 @@ class LiveSession(
                 it.play()
             }
         }
+        framesWritten = playedFrames()
     }
 
     @SuppressLint("MissingPermission")
@@ -170,8 +221,12 @@ class LiveSession(
             finish("Microphone unavailable")
             return
         }
+        // Keep references: an unreferenced effect can be garbage-collected and released.
         if (AcousticEchoCanceler.isAvailable()) {
-            runCatching { AcousticEchoCanceler.create(rec.audioSessionId)?.enabled = true }
+            aec = runCatching { AcousticEchoCanceler.create(rec.audioSessionId)?.also { it.enabled = true } }.getOrNull()
+        }
+        if (NoiseSuppressor.isAvailable()) {
+            ns = runCatching { NoiseSuppressor.create(rec.audioSessionId)?.also { it.enabled = true } }.getOrNull()
         }
         record = rec
 
@@ -203,7 +258,10 @@ class LiveSession(
             while (isActive && !closed) {
                 val n = rec.read(buf, 0, buf.size)
                 if (n < 0) break
-                if (n == 0 || muted) continue
+                checkDrained()
+                // Don't feed the model its own voice back: gate the mic while it is speaking
+                // (and briefly after), otherwise the server treats echo as the user barging in.
+                if (n == 0 || muted || speaking || SystemClock.uptimeMillis() < micHoldUntil) continue
                 val b64 = Base64.encodeToString(buf, 0, n, Base64.NO_WRAP)
                 ws?.send("""{"realtimeInput":{"audio":{"data":"$b64","mimeType":"audio/pcm;rate=16000"}}}""")
             }
@@ -211,7 +269,10 @@ class LiveSession(
         playJob = scope.launch(Dispatchers.IO) {
             for (chunk in playback) {
                 if (closed) break
-                out.write(chunk, 0, chunk.size)
+                val n = out.write(chunk, 0, chunk.size)
+                if (n > 0) framesWritten += n / 2
+                lastWriteAt = SystemClock.uptimeMillis()
+                pending.decrementAndGet()
             }
         }
     }
@@ -222,6 +283,8 @@ class LiveSession(
         micJob?.cancel()
         playJob?.cancel()
         playback.close()
+        runCatching { aec?.release() }
+        runCatching { ns?.release() }
         runCatching { record?.stop() }
         runCatching { record?.release() }
         runCatching { track?.stop() }
@@ -229,5 +292,10 @@ class LiveSession(
         ws?.close(1000, null)
         if (error != null) listener.onError(error)
         listener.onState(State.CLOSED)
+    }
+
+    private companion object {
+        const val MIC_TAIL_MS = 300L
+        const val DRAIN_TIMEOUT_MS = 1500L
     }
 }

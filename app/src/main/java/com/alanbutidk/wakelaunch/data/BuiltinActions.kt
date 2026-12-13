@@ -38,6 +38,19 @@ object BuiltinActions {
             )
         },
         BuiltinAction(
+            id = "gemini_live",
+            title = "Gemini Live (camera)",
+            summary = "Opens Gemini Live in camera mode",
+        ) { ctx ->
+            // Accessibility shortcut activity; verified on-device to open Live with camera.
+            listOfNotNull(
+                Intent().setComponent(
+                    ComponentName(GEMINI_PKG, "$GEMINI_PKG.shellapp.VisualInterpreterShortcutActivity")
+                ),
+                ctx.packageManager.getLaunchIntentForPackage(GEMINI_PKG),
+            )
+        },
+        BuiltinAction(
             id = "gemini_app",
             title = "Gemini app",
             summary = "Opens the Gemini app",

@@ -26,3 +26,9 @@ The pretrained openWakeWord models are fetched at build time and are not committ
 - Microphone: hear the wake word
 - Notifications: foreground service status
 - Display over other apps: lets the service start an activity while another app is in front
+
+## AGemini
+
+`agemini/` is a second app in this repo: a Material 3 Gemini client with streaming chat and Gemini Live voice (API key or Google account sign-in). WakeLaunch has built-in actions **AGemini Live** and **AGemini chat** for it. See [agemini/README.md](agemini/README.md).
+
+CI builds both apps and uploads two artifacts: `WakeLaunch-debug` and `AGemini-debug`.

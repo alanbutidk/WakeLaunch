@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">AGemini</string>
+    <string name="accessibility_description">Lets the AGemini assistant read the text on your screen and take a screenshot when you ask it to. Nothing is read or sent until the assistant is asked to look at your screen. This service shows no button on screen.</string>
+    <string name="live_notification_title">AGemini Live is listening</string>
+    <string name="live_notification_text">Tap to return. The microphone is in use.</string>
+    <string name="live_notification_stop">Stop</string>
 </resources>

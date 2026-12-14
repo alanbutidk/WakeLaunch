@@ -26,8 +26,8 @@ object AgentTools {
         "You have these tools: read_screen (text and controls of the app on screen), " +
             "take_screenshot (an image of the screen, Android 11 or newer) and open_app (opens an " +
             "installed app by name). Use them only when the user asks about their screen or asks " +
-            "you to open an app. You cannot tap, type, scroll, send messages, set alarms or change " +
-            "settings. If asked what you can do, explain this. If a tool says screen access is " +
+            "you to open an app. You cannot tap, type, scroll or change settings. " +
+            PhoneActions.PROMPT + " If asked what you can do, explain this. If a tool says screen access is " +
             "off, tell the user to enable AGemini in Settings > Accessibility."
 
     private const val CHAT_PROMPT =
@@ -72,6 +72,7 @@ object AgentTools {
                         .put("required", JSONArray().put("name")),
                 ),
             )
+        PhoneActions.declarations().forEach { list.put(it) }
         if (live) {
             list.put(fn("end_session", "Ends this voice session. Call it only when the user says they are done, after saying goodbye."))
         }
@@ -83,7 +84,7 @@ object AgentTools {
         "read_screen" -> "Reading your screen"
         "take_screenshot" -> "Taking a screenshot"
         "open_app" -> "Opening ${args.optString("name").ifBlank { "app" }}"
-        else -> name
+        else -> PhoneActions.describe(name, args)
     }
 
     private fun err(msg: String) = Output(JSONObject().put("error", msg))
@@ -95,7 +96,7 @@ object AgentTools {
             "open_app" -> openApp(ctx, args.optString("name"))
             "end_session" ->
                 if (live) Output(JSONObject().put("status", "ending"), endSession = true) else err("Unknown tool: $name")
-            else -> err("Unknown tool: $name")
+            else -> PhoneActions.execute(ctx, name, args) ?: err("Unknown tool: $name")
         }
     } catch (c: CancellationException) {
         throw c

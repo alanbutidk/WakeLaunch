@@ -10,7 +10,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.provider.AlarmClock
-import android.provider.ContactsContract
+import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
@@ -167,9 +167,9 @@ object PhoneActions {
     }
 
     private fun start(ctx: Context, vararg candidates: Intent): Int {
-        candidates.forEachIndexed { index, intent ->
+        for (index in candidates.indices) {
             try {
-                ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                ctx.startActivity(candidates[index].addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 return index
             } catch (e: ActivityNotFoundException) {
                 continue
@@ -246,12 +246,11 @@ object PhoneActions {
     }
 
     private suspend fun lookup(ctx: Context, name: String): Lookup = withContext(Dispatchers.IO) {
-        val phone = ContactsContract.CommonDataKinds.Phone
         val rows = ArrayList<Contact>()
         ctx.contentResolver.query(
-            phone.CONTENT_URI,
-            arrayOf(phone.DISPLAY_NAME, phone.NUMBER),
-            "${phone.DISPLAY_NAME} LIKE ?",
+            Phone.CONTENT_URI,
+            arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER),
+            "${Phone.DISPLAY_NAME} LIKE ?",
             arrayOf("%$name%"),
             null,
         )?.use { c ->

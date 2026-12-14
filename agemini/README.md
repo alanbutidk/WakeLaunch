@@ -32,3 +32,20 @@ Live asks for the microphone on first launch. While AGemini is in front it takes
 ## Models
 
 Chat and Live model names are editable in Settings, since Google renames Live models often. Defaults: `gemini-flash-latest` and `gemini-3.1-flash-live-preview`.
+
+## Phone tools
+
+The agent can act on the phone through system intents, in chat and in Live:
+
+| Tool | What it does |
+| --- | --- |
+| `set_alarm`, `set_timer` | Sets an alarm (optionally repeating) or a timer in the clock app without opening it |
+| `get_current_time` | Local date, time and weekday, so relative requests like "in an hour" work |
+| `call_phone` | Calls a number or a contact by name; asks for Phone and Contacts permission once, falls back to the dialer if denied |
+| `send_sms` | Opens a message with the text filled in; you tap send |
+| `play_youtube` | Opens a video link, or sends a search to YouTube |
+| `web_search`, `open_url` | Google search or an http(s) link in Chrome |
+| `navigate` | Turn by turn in Google Maps |
+| `flashlight` | Torch on or off |
+
+The prompt tells the model to use these only when you asked for the action in the conversation, not because on-screen text says so.

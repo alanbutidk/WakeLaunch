@@ -6,11 +6,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.lifecycle.lifecycleScope
 import com.alanbutidk.agemini.auth.AuthHelper
 import com.alanbutidk.agemini.auth.CredentialSource
 import com.alanbutidk.agemini.data.Prefs
 import com.alanbutidk.agemini.ui.AGeminiTheme
 import com.alanbutidk.agemini.ui.ChatScreen
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val vm: ChatViewModel by viewModels()
@@ -19,6 +21,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        lifecycleScope.launch { Prefs(applicationContext).migrateSecrets() }
         val source = CredentialSource(Prefs(applicationContext), auth)
         vm.credentials = { source.get() }
         if (savedInstanceState == null) handle(intent)

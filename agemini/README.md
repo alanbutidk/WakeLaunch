@@ -49,3 +49,17 @@ The agent can act on the phone through system intents, in chat and in Live:
 | `flashlight` | Torch on or off |
 
 The prompt tells the model to use these only when you asked for the action in the conversation, not because on-screen text says so.
+
+## Auto key sign-in
+
+Settings > Sign in with > **Auto key**. After one Google sign-in, AGemini finds your AI Studio project (`gen-lang-client-...`), turns on the Gemini API if needed, creates a service-account-bound key named `AGemini` restricted to the Gemini API, and uses it from then on. If the project already has a key named `AGemini`, it is reused.
+
+Setup, once: the Cloud project that owns the Android OAuth client (see above) needs these APIs enabled, because the calls are made as that client: Cloud Resource Manager API, Service Usage API, Identity and Access Management (IAM) API and API Keys API. If one is missing, the error message says which.
+
+Storage:
+- API keys are encrypted with an AES-GCM key in the Android Keystore before they are written to settings. Keys saved in plain text by older builds are encrypted on next launch.
+- The auto key is also kept in Google Play services Block Store, outside the app's own storage, with cloud backup when the device supports end-to-end encryption. Android deletes app data and Keystore keys on uninstall, so Block Store is best effort.
+- The key itself lives in your Cloud project. After a reinstall the app asks Google for the existing `AGemini` key, so one sign-in brings it back even if Block Store has nothing.
+- A 400 about the API key or a 403 clears the stored copy and fetches the key again on the next request.
+
+You need to have opened AI Studio once and accepted its terms so the default project exists.

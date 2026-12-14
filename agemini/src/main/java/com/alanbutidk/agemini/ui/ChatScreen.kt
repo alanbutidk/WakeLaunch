@@ -1,5 +1,6 @@
 package com.alanbutidk.agemini.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -185,7 +186,10 @@ private fun SettingsDialog(cfg: Config, onSave: (Config) -> Unit, onDismiss: () 
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text("Sign in with", style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     FilterChip(
                         selected = mode == AuthMode.API_KEY,
                         onClick = { mode = AuthMode.API_KEY },
@@ -195,6 +199,11 @@ private fun SettingsDialog(cfg: Config, onSave: (Config) -> Unit, onDismiss: () 
                         selected = mode == AuthMode.GOOGLE,
                         onClick = { mode = AuthMode.GOOGLE },
                         label = { Text("Google account") },
+                    )
+                    FilterChip(
+                        selected = mode == AuthMode.AUTO_KEY,
+                        onClick = { mode = AuthMode.AUTO_KEY },
+                        label = { Text("Auto key") },
                     )
                 }
                 if (mode == AuthMode.API_KEY) {
@@ -207,8 +216,13 @@ private fun SettingsDialog(cfg: Config, onSave: (Config) -> Unit, onDismiss: () 
                     )
                 } else {
                     Text(
-                        "Uses Google sign-in through Play services. Needs an Android OAuth client " +
-                            "for com.alanbutidk.agemini in your Google Cloud project (see agemini/README.md).",
+                        if (mode == AuthMode.AUTO_KEY) {
+                            "Sign in once with Google. AGemini creates a Gemini key in your AI Studio project, " +
+                                "keeps it encrypted on this phone and fetches it again after a reinstall."
+                        } else {
+                            "Uses Google sign-in through Play services. Needs an Android OAuth client " +
+                                "for com.alanbutidk.agemini in your Google Cloud project (see agemini/README.md)."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

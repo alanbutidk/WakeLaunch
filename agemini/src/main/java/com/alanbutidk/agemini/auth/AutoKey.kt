@@ -29,8 +29,8 @@ object AutoKey {
 
     suspend fun provision(token: String): String = withContext(Dispatchers.IO) {
         val project = stage("finding your Gemini project") { findProject(token) }
-        stage("looking for an existing key") { existingKey(token, project) }?.let { return@withContext it }
         stage("turning on the Gemini API") { enableService(token, project) }
+        stage("looking for an existing key") { existingKey(token, project) }?.let { return@withContext it }
         val email = stage("creating the service account") { ensureServiceAccount(token, project) }
         stage("creating the key") { createKey(token, project, email) }
     }

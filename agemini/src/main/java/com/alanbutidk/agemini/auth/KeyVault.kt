@@ -37,7 +37,7 @@ object KeyVault {
             }
             val request = StoreBytesData.Builder()
                 .setBytes(key.toByteArray(Charsets.UTF_8))
-                .setKeys(listOf(KEY))
+                .setKey(KEY)
                 .setShouldBackupToCloud(e2ee)
                 .build()
             client.storeBytes(request).await()

@@ -13,6 +13,8 @@ import com.google.android.gms.common.api.Scope
 import com.google.android.gms.tasks.Task
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -28,8 +30,11 @@ object TokenCache {
         at = SystemClock.elapsedRealtime()
     }
 
+    @Volatile var keyInvalid = false
+
     fun clear() {
         token = null
+        keyInvalid = true
     }
 }
 
@@ -42,6 +47,8 @@ private suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { c ->
 /** Google OAuth through Google Play services (no client ID in code: matched by package + signing cert). */
 class AuthHelper(private val activity: ComponentActivity) {
     private var pending: CompletableDeferred<String?>? = null
+
+    val appContext: android.content.Context get() = activity.applicationContext
 
     private val launcher = activity.registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult(),
@@ -87,6 +94,28 @@ class CredentialSource(private val prefs: Prefs, private val auth: AuthHelper) {
             AuthMode.GOOGLE -> Credential(
                 bearer = auth.accessToken() ?: error("Google sign-in was cancelled or failed."),
             )
+            AuthMode.AUTO_KEY -> Credential(apiKey = autoKey())
         }
+    }
+
+    private val lock = Mutex()
+
+    private suspend fun autoKey(): String = lock.withLock {
+        val context = auth.appContext
+        if (TokenCache.keyInvalid) {
+            TokenCache.keyInvalid = false
+            prefs.setAutoKey("")
+            KeyVault.clear(context)
+        }
+        prefs.autoKey().takeIf { it.isNotBlank() }?.let { return@withLock it }
+        KeyVault.load(context)?.let {
+            prefs.setAutoKey(it)
+            return@withLock it
+        }
+        val token = auth.accessToken() ?: error("Google sign-in was cancelled or failed.")
+        val key = AutoKey.provision(token)
+        prefs.setAutoKey(key)
+        KeyVault.save(context, key)
+        key
     }
 }

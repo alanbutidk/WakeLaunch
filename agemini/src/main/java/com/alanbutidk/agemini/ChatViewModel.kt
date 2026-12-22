@@ -55,7 +55,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 throw c
             } catch (t: Throwable) {
                 val message = t.message ?: t.toString()
-                if (message.startsWith("HTTP 401")) TokenCache.clear()
+                val keyRejected = message.startsWith("HTTP 403") ||
+                    (message.startsWith("HTTP 400") && message.contains("API key", ignoreCase = true))
+                if (message.startsWith("HTTP 401") || keyRejected) TokenCache.clear()
                 ui.update { s ->
                     val trimmed = if (s.messages.lastOrNull()?.text.isNullOrEmpty()) s.messages.dropLast(1) else s.messages
                     s.copy(busy = false, error = message, messages = trimmed)

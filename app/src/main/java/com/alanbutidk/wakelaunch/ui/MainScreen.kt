@@ -46,10 +46,12 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -75,6 +77,8 @@ import com.alanbutidk.wakelaunch.data.WakeSettings
 import com.alanbutidk.wakelaunch.data.Word
 import com.alanbutidk.wakelaunch.service.ListenService
 import com.alanbutidk.wakelaunch.service.ListenState
+import com.alanbutidk.wakelaunch.shizuku.AutoStart
+import rikka.shizuku.Shizuku
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -181,6 +185,8 @@ fun MainScreen() {
                     )
                 }
             }
+
+            item { AutoStartCard() }
 
             item {
                 ThresholdCard(
@@ -313,6 +319,55 @@ private fun PermissionRow(title: String, body: String, onAllow: () -> Unit) {
         supportingContent = { Text(body) },
         trailingContent = { FilledTonalButton(onClick = onAllow) { Text("Allow") } },
     )
+}
+
+@Composable
+private fun AutoStartCard() {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(AutoStart.isEnabled(context)) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    fun set(value: Boolean) {
+        enabled = value
+        AutoStart.setEnabled(context, value)
+    }
+
+    DisposableEffect(Unit) {
+        val listener = Shizuku.OnRequestPermissionResultListener { _, result ->
+            if (result == PackageManager.PERMISSION_GRANTED) {
+                set(true)
+                message = null
+            } else {
+                message = "Shizuku permission denied. Allow WakeLaunch in the Shizuku app."
+            }
+        }
+        Shizuku.addRequestPermissionResultListener(listener)
+        onDispose { Shizuku.removeRequestPermissionResultListener(listener) }
+    }
+
+    Card(shape = MaterialTheme.shapes.extraLarge) {
+        ListItem(
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            headlineContent = { Text("Start at boot with Shizuku") },
+            supportingContent = {
+                Text(message ?: "Turn on start on boot in Shizuku or Shizuku Next too")
+            },
+            trailingContent = {
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = { on ->
+                        message = null
+                        when {
+                            !on -> set(false)
+                            !AutoStart.shizukuRunning() -> message = "Start Shizuku first, then try again"
+                            AutoStart.hasPermission() -> set(true)
+                            else -> Shizuku.requestPermission(1)
+                        }
+                    },
+                )
+            },
+        )
+    }
 }
 
 @Composable

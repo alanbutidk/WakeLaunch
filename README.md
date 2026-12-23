@@ -8,6 +8,15 @@ Say a wake word, open an app. Each wake word is bound to one installed app and a
 - Per wake word launch settings: target app, intent action, data URI and optional activity class
 - Built-in actions: Gemini assistant, Gemini app and the system default assistant. Each tries a list of intents and uses the first one an installed app can handle, so it keeps working when an app changes. Gemini Live has no public intent; if you find its activity (`adb shell dumpsys package com.google.android.apps.bard`), set it in the Activity class field.
 
+## Start at boot
+
+Android does not let an app start microphone capture from the background at boot. WakeLaunch gets around this with [Shizuku](https://shizuku.rikka.app/) or [Shizuku Next](https://github.com/rushiranpise/Shizuku-Next), which starts the service from the shell user.
+
+1. In Shizuku, turn on start on boot and check that it survives a reboot.
+2. In WakeLaunch, grant the microphone permission, turn on **Start at boot with Shizuku** and allow the request.
+
+After a reboot a "Waiting for Shizuku" notification shows until Shizuku is up, then listening starts. If your ROM restricts autostart or battery use, exempt WakeLaunch and Shizuku.
+
 ## Build
 
 CI builds a debug APK on every push to `main` (Actions tab, artifact `WakeLaunch-debug`).
